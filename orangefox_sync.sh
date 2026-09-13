@@ -4,8 +4,8 @@
 # - Syncs the relevant twrp minimal manifest, and patches it for building OrangeFox
 # - Pulls in the OrangeFox recovery sources and vendor tree
 # - Author:  DarthJabba9
-# - Version: generic:028
-# - Date:    14 August 2026
+# - Version: generic:029
+# - Date:    13 September 2026
 #
 # 	* Changes for v007 (20220430)  - make it clear that fox_12.1 is not ready
 # 	* Changes for v008 (20220708)  - fox_12.1 is now ready
@@ -28,12 +28,13 @@
 # 	* Changes for v025 (20260526)  - update base version to R12.0; try to work around fox_14.1 manifest patch issues;
 # 	* Changes for v026 (20260527)  - optimise repo sync; optimise fox_14.1 patches
 # 	* Changes for v027 (20260603)  - patch vendor/twrp to pull in an OrangeFox makefile
-# 	* Changes for v028 (20260814)  - patch fox_14.1 update_engie to allow allocatable space to be overridden
+# 	* Changes for v028 (20260814)  - patch fox_14.1 update_engine to allow allocatable space to be overridden
+# 	* Changes for v029 (20260913)  - use the new unified ('main') branch of the vendor tree
 #
 # ***************************************************************************************
 
 # the version number of this script
-SCRIPT_VERSION="20260814";
+SCRIPT_VERSION="20260913";
 
 # the base version of the current OrangeFox
 FOX_BASE_VERSION="R12.0";
@@ -386,7 +387,7 @@ local BRANCH=$FOX_BRANCH;
 # get the OrangeFox vendor
 clone_fox_vendor() {
 local URL="";
-local BRANCH=$FOX_BRANCH;
+local BRANCH="main";
    if [ "$USE_SSH" = "0" ]; then
       URL="https://gitlab.com/OrangeFox/vendor/recovery.git";
    else
