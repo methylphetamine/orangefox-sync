@@ -1,14 +1,14 @@
 #!/bin/bash
 # ***************************************************************************************
-# - Example script to sync updates to the minimal build system and OrangeFox sources
-# - There is very little error checking 
+# - Sync updates to OrangeFox; manifest-managed checkouts use repo sync only
+# - Legacy minimal manifests also update separately cloned OrangeFox projects
 # - Author:  DarthJabba9
-# - Version: generic:008
-# - Date:    06 November 2025
+# - Version: generic:009
+# - Date:    22 September 2026
 # ***************************************************************************************
 
 # the version number of this script
-SCRIPT_VERSION="20251106";
+SCRIPT_VERSION="20260922";
 
 # Our starting point (Fox base dir)
 BASE_DIR="$PWD";
@@ -24,14 +24,15 @@ abort() {
 
 # help
 help_screen() {
-  echo "Example script to sync updates to the minimal build system and OrangeFox sources";
+  echo "Script to sync updates to the build system and OrangeFox sources";
   echo "Usage = $0 <arguments>";
   echo "Arguments:";
   echo "    -h, -H, --help 			print this help screen and quit";
   echo "    -d, -D, --debug 			debug mode: print each command being executed";
-  echo "    -p, -P, --path <absolute_path>	root of the minimal manifest";
+  echo "    -p, -P, --path <absolute_path>	root of the manifest checkout";
   echo "";
   echo "Examples:";
+  echo "    $0 --path ~/OrangeFox_16.0";
   echo "    $0 --path ~/OrangeFox_14.1";
   echo "    $0 --path ~/OrangeFox_12.1";
   echo "    $0 --path ~/OrangeFox/fox_12.1 --debug";
@@ -48,7 +49,7 @@ Process_CMD_Line() {
       help_screen;
    fi
 
-   echo "- Example script to sync updates to the minimal build system and OrangeFox sources";
+   echo "- Script to sync updates to the build system and OrangeFox sources";
 
    while (( "$#" )); do
         case "$1" in
@@ -85,6 +86,18 @@ DoUpdate() {
 local recovery=$MANIFEST_DIR/bootable/recovery;
 local vendor=$MANIFEST_DIR/vendor/recovery;
 local se_omapi=$MANIFEST_DIR/external/se_omapi;
+local projects;
+
+  cd "$MANIFEST_DIR" || abort "- Cannot enter manifest directory: \"$MANIFEST_DIR\"";
+  projects=$(repo list --all --path-only) || abort "- Cannot read the effective manifest. Quitting.";
+  # Complete manifests own both projects; legacy scripts clone the vendor separately.
+  if grep -qx "bootable/recovery" <<< "$projects" && grep -qx "vendor/recovery" <<< "$projects"; then
+     echo "- Updating all manifest-managed projects...";
+     repo sync -c -j4 --no-clone-bundle --no-tags || abort "- Failed to sync the manifest-managed checkout. Quitting.";
+     echo "- Finished.";
+     cd "$BASE_DIR" || abort "- Cannot return to \"$BASE_DIR\"";
+     exit 0;
+  fi
 
   if [ ! -d "$recovery" ]; then
      abort "- Invalid recovery directory: \"$recovery\". Quitting.";

@@ -1,11 +1,11 @@
 #!/bin/bash
 # ***************************************************************************************
-# - Script to set up things for building OrangeFox with a minimal build system
-# - Syncs the relevant twrp minimal manifest, and patches it for building OrangeFox
-# - Pulls in the OrangeFox recovery sources and vendor tree
+# - Script to set up things for building OrangeFox
+# - Android 16 uses the complete OrangeFox manifest without local patches or clones
+# - Legacy branches patch a twrp minimal manifest and clone OrangeFox projects
 # - Author:  DarthJabba9
-# - Version: generic:029
-# - Date:    13 September 2026
+# - Version: generic:030
+# - Date:    22 September 2026
 #
 # 	* Changes for v007 (20220430)  - make it clear that fox_12.1 is not ready
 # 	* Changes for v008 (20220708)  - fox_12.1 is now ready
@@ -30,11 +30,12 @@
 # 	* Changes for v027 (20260603)  - patch vendor/twrp to pull in an OrangeFox makefile
 # 	* Changes for v028 (20260814)  - patch fox_14.1 update_engine to allow allocatable space to be overridden
 # 	* Changes for v029 (20260913)  - use the new unified ('main') branch of the vendor tree
+# 	* Changes for v030 (20260922)  - sync fox_16.0 directly from the complete OrangeFox manifest
 #
 # ***************************************************************************************
 
 # the version number of this script
-SCRIPT_VERSION="20260913";
+SCRIPT_VERSION="20260922";
 
 # the base version of the current OrangeFox
 FOX_BASE_VERSION="R12.0";
@@ -49,6 +50,13 @@ MANIFEST_DIR="";
 MIN_MANIFEST="https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git";
 
 # functions to set up things for each supported manifest branch
+do_fox_160() {
+	BASE_VER=16;
+	FOX_BRANCH="fox_16.0";
+	FOX_DEF_BRANCH="fox_16.0";
+	[ -z "$MANIFEST_DIR" ] && MANIFEST_DIR="$BASE_DIR/$FOX_DEF_BRANCH";
+}
+
 do_fox_141() {
 	MIN_MANIFEST="https://github.com/nebrassy/platform_manifest_twrp_aosp.git";
 	BASE_VER=14;
@@ -74,18 +82,20 @@ do_fox_121() {
 
 # help
 help_screen() {
-  echo "Script to set up things for building OrangeFox with a twrp minimal manifest";
+  echo "Script to set up things for building OrangeFox";
   echo "Usage = $0 <arguments>";
   echo "Arguments:";
   echo "    -h, -H, --help 			print this help screen and quit";
   echo "    -d, -D, --debug 			debug mode: print each command being executed";
-  echo "    -s, -S, --ssh <'0' or '1'>		set 'USE_SSH' to '0' or '1'";
-  echo "    -p, -P, --path <absolute_path>	sync the minimal manifest into the directory '<absolute_path>'";
-  echo "    -b, -B, --branch <branch>		get the minimal manifest for '<branch>'";
+  echo "    -s, -S, --ssh <'0' or '1'>		set 'USE_SSH' for legacy project clones (12.1/14.1 only)";
+  echo "    -p, -P, --path <absolute_path>	sync the manifest into the directory '<absolute_path>'";
+  echo "    -b, -B, --branch <branch>		get the manifest for '<branch>'";
   echo "    	'<branch>' must be one of the following branches:";
+  echo "    		16.0 (complete no-WLAN OrangeFox manifest, including Mondrian)";
   echo "    		14.1 (note that this branch is *EXPERIMENTAL*)";
   echo "    		12.1";
   echo "Examples:";
+  echo "    $0 --branch 16.0 --path ~/OrangeFox_16.0";
   echo "    $0 --branch 14.1 --path ~/OrangeFox_14.1";
   echo "    $0 --branch 14.1 --path ~/OrangeFox/14.1 --debug";
   echo "    $0 --branch 12.1 --path ~/OrangeFox_12.1";
@@ -127,7 +137,9 @@ Process_CMD_Line() {
              # branch
                 -b | -B | --branch)
                 	shift;
-			if [ "$1" = "14.1" ]; then
+			if [ "$1" = "16.0" ]; then
+				do_fox_160;
+			elif [ "$1" = "14.1" ]; then
 				echo "**************";
 				echo "*** Syncing will take a *VERY* long time";
 				echo "**************";
@@ -146,7 +158,7 @@ Process_CMD_Line() {
    done
 
    # do we have all the necessary branch information?
-   if [ -z "$FOX_BRANCH" -o -z "$TWRP_BRANCH" -o -z "$DEVICE_BRANCH" -o -z "$FOX_DEF_BRANCH" ]; then
+   if [ -z "$FOX_BRANCH" -o -z "$FOX_DEF_BRANCH" ] || { [ "$BASE_VER" != "16" ] && [ -z "$TWRP_BRANCH" -o -z "$DEVICE_BRANCH" ]; }; then
    	echo "No branch has been specified. Read the help screen below.";
    	echo "";
    	help_screen;
@@ -480,6 +492,19 @@ WorkNow() {
     local START=$(date);
 
     Process_CMD_Line "$@";
+
+    if [ "$BASE_VER" = "16" ]; then
+        mkdir -p "$MANIFEST_DIR" || abort "-- Cannot create manifest directory: $MANIFEST_DIR";
+        cd "$MANIFEST_DIR" || abort "-- Cannot enter manifest directory: $MANIFEST_DIR";
+        echo "-- Initialising the complete fox_16.0 OrangeFox manifest ...";
+        repo init --depth=1 -u https://gitlab.com/OrangeFox/Manifest.git -b fox_16.0 ||
+            abort "-- Failed to initialise the OrangeFox manifest. Quitting.";
+        echo "-- Syncing all manifest-managed projects ...";
+        repo sync -c -j4 --no-clone-bundle --no-tags ||
+            abort "-- Failed to sync the OrangeFox manifest. Quitting.";
+        echo "-- Finished. Recovery, vendor, dependencies and device/xiaomi/mondrian are managed by repo.";
+        exit 0;
+    fi
 
     update_environment;
 
