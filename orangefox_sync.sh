@@ -4,8 +4,8 @@
 # - Android 16 uses the complete OrangeFox manifest without local patches or clones
 # - Legacy branches patch a twrp minimal manifest and clone OrangeFox projects
 # - Author:  DarthJabba9
-# - Version: generic:030
-# - Date:    22 September 2026
+# - Version: generic:031
+# - Date:    28 September 2026
 #
 # 	* Changes for v007 (20220430)  - make it clear that fox_12.1 is not ready
 # 	* Changes for v008 (20220708)  - fox_12.1 is now ready
@@ -31,11 +31,12 @@
 # 	* Changes for v028 (20260814)  - patch fox_14.1 update_engine to allow allocatable space to be overridden
 # 	* Changes for v029 (20260913)  - use the new unified ('main') branch of the vendor tree
 # 	* Changes for v030 (20260922)  - sync fox_16.0 directly from the complete OrangeFox manifest
+#	* Changes for v031 (20260928)  - Make 'TW_NO_HAPTICS' generally visible (fox_12.1 and fox_14.1)
 #
 # ***************************************************************************************
 
 # the version number of this script
-SCRIPT_VERSION="20260922";
+SCRIPT_VERSION="20260928";
 
 # the base version of the current OrangeFox
 FOX_BASE_VERSION="R12.0";
@@ -243,14 +244,8 @@ get_twrp_minimal_manifest() {
 # patch vendor/twrp
 patch_vendor_twrp() {
 	echo "-- Patching the $TWRP_BRANCH vendor/twrp ...";
-	#cd $MANIFEST_VENDOR_TWRP_DIR/;
-	#patch -p1 < $PATCH_VENDOR_TWRP;
-
-	cd $MANIFEST_DIR/;
-	local mkfile="vendor/twrp/config/BoardConfigSoong.mk";
-	local line="include bootable/recovery/orangefox_soong.mk";
-	# insert "line" (if it isn't there already) just before the "SOONG_CONFIG_NAMESPACES += twrpVarsPlugin line"
-	grep -qx "$line" $mkfile || sed -i "/SOONG_CONFIG_NAMESPACES += twrpVarsPlugin/i $line" $mkfile;
+	cd $MANIFEST_VENDOR_TWRP_DIR/;
+	patch -p1 < $PATCH_VENDOR_TWRP;
 	[ "$?" = "0" ] && echo "-- The $TWRP_BRANCH vendor/twrp has been patched successfully" || echo "-- Error! Failed to patch the $TWRP_BRANCH vendor/twrp !";
 }
 
