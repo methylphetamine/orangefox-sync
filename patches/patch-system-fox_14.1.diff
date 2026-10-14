@@ -1,6 +1,137 @@
-diff --git a/Android.bp b/Android.bp
---- a/Android.bp
-+++ b/Android.bp
+diff --git a/core/fs_mgr/liblp/builder.cpp b/core/fs_mgr/liblp/builder.cpp
+--- a/core/fs_mgr/liblp/builder.cpp
++++ b/core/fs_mgr/liblp/builder.cpp
+@@ -1066,6 +1066,25 @@ bool MetadataBuilder::UpdateBlockDeviceInfo(size_t index, const BlockDeviceInfo&
+     return true;
+ }
+ 
++bool MetadataBuilder::GrowBlockDevicesToLiveSize(const IPartitionOpener& opener) {
++    bool grown = false;
++    for (size_t i = 0; i < block_devices_.size(); i++) {
++        BlockDeviceInfo device_info;
++        if (!opener.GetInfo(GetBlockDevicePartitionName(i), &device_info)) {
++            continue;
++        }
++        LpMetadataBlockDevice& block_device = block_devices_[i];
++        if (device_info.size <= block_device.size) {
++            continue;
++        }
++        LINFO << "Growing block device " << i << " from " << block_device.size << " to "
++              << device_info.size;
++        block_device.size = device_info.size;
++        grown = true;
++    }
++    return grown;
++}
++
+ bool MetadataBuilder::ResizePartition(Partition* partition, uint64_t requested_size,
+                                       const std::vector<Interval>& free_region_hint) {
+     // Align the space needed up to the nearest sector.
+diff --git a/core/fs_mgr/liblp/builder_test.cpp b/core/fs_mgr/liblp/builder_test.cpp
+--- a/core/fs_mgr/liblp/builder_test.cpp
++++ b/core/fs_mgr/liblp/builder_test.cpp
+@@ -491,6 +491,43 @@ TEST_F(BuilderTest, UpdateBlockDeviceInfo) {
+     EXPECT_EQ(new_info.logical_block_size, 4096);
+ }
+ 
++namespace {
++class FixedSizeOpener : public IPartitionOpener {
++  public:
++    explicit FixedSizeOpener(uint64_t size) : size_(size) {}
++    android::base::unique_fd Open(const std::string&, int) const override { return {}; }
++    bool GetInfo(const std::string& name, BlockDeviceInfo* info) const override {
++        *info = BlockDeviceInfo(name, size_, 0, 0, 4096);
++        return true;
++    }
++    std::string GetDeviceString(const std::string& name) const override { return name; }
++
++  private:
++    uint64_t size_;
++};
++}  // namespace
++
++TEST_F(BuilderTest, GrowBlockDevicesToLiveSize) {
++    BlockDeviceInfo device_info("super", 1024 * 1024, 4096, 1024, 4096);
++    unique_ptr<MetadataBuilder> builder = MetadataBuilder::New(device_info, 1024, 1);
++    ASSERT_NE(builder, nullptr);
++
++    // Same size, nothing changes.
++    EXPECT_FALSE(builder->GrowBlockDevicesToLiveSize(FixedSizeOpener(1024 * 1024)));
++    // Smaller device, it never shrinks.
++    EXPECT_FALSE(builder->GrowBlockDevicesToLiveSize(FixedSizeOpener(512 * 1024)));
++    BlockDeviceInfo info;
++    ASSERT_TRUE(builder->GetBlockDeviceInfo("super", &info));
++    EXPECT_EQ(info.size, 1024 * 1024);
++
++    // Bigger device, it grows and the free space grows with it.
++    uint64_t before = builder->AllocatableSpace();
++    EXPECT_TRUE(builder->GrowBlockDevicesToLiveSize(FixedSizeOpener(2 * 1024 * 1024)));
++    ASSERT_TRUE(builder->GetBlockDeviceInfo("super", &info));
++    EXPECT_EQ(info.size, 2 * 1024 * 1024);
++    EXPECT_EQ(builder->AllocatableSpace(), before + 1024 * 1024);
++}
++
+ TEST_F(BuilderTest, InvalidBlockSize) {
+     BlockDeviceInfo device_info("super", 1024 * 1024, 0, 0, 513);
+     unique_ptr<MetadataBuilder> builder = MetadataBuilder::New(device_info, 1024, 1);
+diff --git a/core/fs_mgr/liblp/include/liblp/builder.h b/core/fs_mgr/liblp/include/liblp/builder.h
+--- a/core/fs_mgr/liblp/include/liblp/builder.h
++++ b/core/fs_mgr/liblp/include/liblp/builder.h
+@@ -352,6 +352,16 @@ class MetadataBuilder {
+     bool GetBlockDeviceInfo(const std::string& partition_name, BlockDeviceInfo* info) const;
+     bool UpdateBlockDeviceInfo(const std::string& partition_name, const BlockDeviceInfo& info);
+ 
++    // Raise the recorded size of each block device to its real size.
++    // It only grows the size and never shrinks it, so old partitions stay valid.
++    // Returns true if at least one device was grown.
++    //
++    // This is kept separate from UpdateBlockDeviceInfo on purpose, because that
++    // one keeps the recorded size as it is. Use this only when you know the
++    // super partition is bigger than what the current table was made for, for
++    // example when the table on the device was written for a smaller super.
++    bool GrowBlockDevicesToLiveSize(const IPartitionOpener& opener);
++
+     // Require the expanded metadata header. This is exposed for testing, and
+     // is normally only called as needed by other methods.
+     void RequireExpandedMetadataHeader();
+diff --git a/update_engine/aosp/dynamic_partition_control_android.cc b/update_engine/aosp/dynamic_partition_control_android.cc
+--- a/update_engine/aosp/dynamic_partition_control_android.cc
++++ b/update_engine/aosp/dynamic_partition_control_android.cc
+@@ -371,6 +371,16 @@ DynamicPartitionControlAndroid::LoadMetadataBuilder(
+                  << super_device;
+     return nullptr;
+   }
++  // The super table already on the device can record a smaller size than
++  // the real partition, for example when an earlier install was made for a
++  // different super size. The payload then does not fit in the recorded size
++  // even though the device has room for it.
++  // So in recovery, grow the recorded size to match the real device size.
++  // It never shrinks.
++  if (IsRecovery() && builder->GrowBlockDevicesToLiveSize(PartitionOpener())) {
++    LOG(INFO) << "Raised recorded super size to the live device size in "
++              << super_device;
++  }
+   LOG(INFO) << "Created metadata for new update from slot "
+             << BootControlInterface::SlotName(source_slot) << " in "
+             << super_device;
+@@ -917,6 +927,14 @@ bool DynamicPartitionControlAndroid::CheckSuperPartitionAllocatableSpace(
+   }
+ 
+   uint64_t full_space = builder->AllocatableSpace();
++  // Darth9 - allow allocatable space to be overridden
++  uint64_t new_size = full_space;
++  std::string new_size_prop = android::base::GetProperty("ro.dynamic.full_size", "");
++  if (!new_size_prop.empty() && (std::istringstream(new_size_prop) >> new_size) && new_size > full_space) {
++	LOG(INFO) << "DEBUG - replacing: " << full_space << " with: " << new_size;
++	full_space = new_size;
++  }
++  // :Darth9
+   uint64_t half_space = full_space / 2;
+   constexpr const char* fmt =
+       "The maximum size of all groups for the target slot (%" PRIu64
+diff --git a/vold/Android.bp b/vold/Android.bp
+--- a/vold/Android.bp
++++ b/vold/Android.bp
 @@ -183,6 +183,7 @@ cc_library_static {
          "android.hardware.keymaster@4.1",
          "android.hardware.security.keymint-V3-ndk",
@@ -9,9 +140,9 @@ diff --git a/Android.bp b/Android.bp
          "android.security.apc-ndk",
          "android.system.keystore2-V4-ndk",
          "android.security.authorization-ndk",
-diff --git a/Decrypt.cpp b/Decrypt.cpp
---- a/Decrypt.cpp
-+++ b/Decrypt.cpp
+diff --git a/vold/Decrypt.cpp b/vold/Decrypt.cpp
+--- a/vold/Decrypt.cpp
++++ b/vold/Decrypt.cpp
 @@ -28,7 +28,6 @@
  #include <sys/types.h>
  
@@ -107,9 +238,9 @@ diff --git a/Decrypt.cpp b/Decrypt.cpp
  	return false;
  }
  
-diff --git a/KeystoreInfo.cpp b/KeystoreInfo.cpp
---- a/KeystoreInfo.cpp
-+++ b/KeystoreInfo.cpp
+diff --git a/vold/KeystoreInfo.cpp b/vold/KeystoreInfo.cpp
+--- a/vold/KeystoreInfo.cpp
++++ b/vold/KeystoreInfo.cpp
 @@ -57,8 +57,10 @@ std::string KeystoreInfo::getHandle(const userid_t user_id) {
  	}
  	std::string sql = "SELECT * FROM locksettings WHERE name = 'sp-handle' AND user = " + std::to_string(user_id);
@@ -122,9 +253,9 @@ diff --git a/KeystoreInfo.cpp b/KeystoreInfo.cpp
  	int64_t value = 0;
  	while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
  		value = sqlite3_column_int64(stmt, 3);
-diff --git a/Weaver1.cpp b/Weaver1.cpp
---- a/Weaver1.cpp
-+++ b/Weaver1.cpp
+diff --git a/vold/Weaver1.cpp b/vold/Weaver1.cpp
+--- a/vold/Weaver1.cpp
++++ b/vold/Weaver1.cpp
 @@ -28,7 +28,10 @@
  //#include <keystore/authorization_set.h>
  //#include <keystore/keystore_hidl_support.h>
@@ -217,9 +348,9 @@ diff --git a/Weaver1.cpp b/Weaver1.cpp
  	const auto readRet = mDevice->read(slot, key, [&](WeaverReadStatus s, WeaverReadResponse r) {
  		callbackCalled = true;
  		status = s;
-diff --git a/Weaver1.h b/Weaver1.h
---- a/Weaver1.h
-+++ b/Weaver1.h
+diff --git a/vold/Weaver1.h b/vold/Weaver1.h
+--- a/vold/Weaver1.h
++++ b/vold/Weaver1.h
 @@ -29,6 +29,7 @@
  #include <utility>
  
